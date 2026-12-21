@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const version = "0.4.3"
+const version = "0.5.0"
 
 func env(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
@@ -111,6 +111,47 @@ func handler(allowed []string) http.Handler {
 		}
 		if err := printTo(body.Printer, job); err != nil {
 			log.Printf("print failed: %v", err)
+			writeJSON(w, 500, map[string]any{"error": "PRINT_FAILED", "message": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	// Label printers (Zebra ZPL): the page sends ready ZPL text, the agent only forwards it as RAW.
+	mux.HandleFunc("/print-zpl", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, 405, map[string]any{"error": "METHOD_NOT_ALLOWED"})
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		var body struct {
+			Printer string `json:"printer"`
+			Zpl     string `json:"zpl"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Printer == "" || !strings.HasPrefix(strings.TrimSpace(body.Zpl), "^XA") {
+			writeJSON(w, 400, map[string]any{"error": "BAD_REQUEST"})
+			return
+		}
+		if err := printTo(body.Printer, []byte(body.Zpl)); err != nil {
+			log.Printf("zpl print failed: %v", err)
+			writeJSON(w, 500, map[string]any{"error": "PRINT_FAILED", "message": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/test-label-zpl", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, 405, map[string]any{"error": "METHOD_NOT_ALLOWED"})
+			return
+		}
+		var body struct {
+			Printer string `json:"printer"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Printer == "" {
+			writeJSON(w, 400, map[string]any{"error": "PRINTER_REQUIRED"})
+			return
+		}
+		if err := printTo(body.Printer, []byte(testLabelZPL)); err != nil {
+			log.Printf("zpl test failed: %v", err)
 			writeJSON(w, 500, map[string]any{"error": "PRINT_FAILED", "message": err.Error()})
 			return
 		}
